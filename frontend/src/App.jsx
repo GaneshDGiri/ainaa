@@ -1,108 +1,130 @@
 import React, { useState, useEffect } from 'react';
 import './App.css';
 
-const VOICES_DB = [
-  ...Array.from({ length: 80 }, (_, i) => ({ id: `F-${i+1}`, name: `Female Voice ${i+1}`, gender: 'female' })),
-  ...Array.from({ length: 20 }, (_, i) => ({ id: `M-${i+1}`, name: `Male Voice ${i+1}`, gender: 'male' }))
+const LANGUAGES = [
+  { code: 'en', name: 'English' }, { code: 'mr', name: 'Marathi' },
+  { code: 'hi', name: 'Hindi' }, { code: 'ta', name: 'Tamil' },
+  { code: 'te', name: 'Telugu' }, { code: 'kn', name: 'Kannada' },
+  { code: 'ml', name: 'Malayalam' }, { code: 'fr', name: 'French' },
+  { code: 'es', name: 'Spanish' }, { code: 'ja', name: 'Japanese' },
+  { code: 'zh', name: 'Chinese' }, { code: 'pt', name: 'Portuguese' }
 ];
 
-function App() {
-  const [rawText, setRawText] = useState("");
-  const [characters, setCharacters] = useState([{ name: "Narrator", voiceId: "M-1", search: "" }]);
-  const [script, setScript] = useState([]);
-  const [currentLine, setCurrentLine] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
+const F_ARCH = ["Seductive/Flirty", "Mature Woman", "Grandma", "Mother", "Sex Slave", "Young Girl", "Strict Boss", "Sweet Nurse"];
+const M_ARCH = ["Deep Narrator", "Young Boy", "Mature Father", "Strict Boss", "Villain", "Grandpa"];
 
-  const handleConvert = async () => {
-    const res = await fetch('http://127.0.0.1:8000/convert-story', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ raw_text: rawText, characters })
-    });
-    const data = await res.json();
-    setScript(data.script);
-    setCurrentLine(0);
+const VOICE_LIB = [
+  ...Array.from({ length: 40 }, (_, i) => ({ id: `F${i+1}`, name: `F${i+1}: ${F_ARCH[i % F_ARCH.length]}` })),
+  ...Array.from({ length: 15 }, (_, i) => ({ id: `M${i+1}`, name: `M${i+1}: ${M_ARCH[i % M_ARCH.length]}` }))
+];
+
+export default function App() {
+  const [view, setView] = useState("input");
+  const [rawText, setRawText] = useState("");
+  const [targetLang, setTargetLang] = useState("en");
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [segments, setSegments] = useState([]);
+  const [mappings, setMappings] = useState([{ charName: 'narrator', voiceId: 'M1: Deep Narrator' }]);
+
+  // Realistic Voice Engine: Modifies pitch and rate based on Persona
+  const speakText = (text, voiceLabel, langCode) => {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = langCode;
+
+    // Apply Pitch and Rate modifiers to differentiate voices
+    if (voiceLabel.includes("Seductive") || voiceLabel.includes("Flirty")) {
+      utterance.pitch = 1.3; utterance.rate = 0.85;
+    } else if (voiceLabel.includes("Grandma") || voiceLabel.includes("Grandpa")) {
+      utterance.pitch = 0.7; utterance.rate = 0.75;
+    } else if (voiceLabel.includes("Deep") || voiceLabel.includes("Villain")) {
+      utterance.pitch = 0.5; utterance.rate = 0.8;
+    } else if (voiceLabel.includes("Young") || voiceLabel.includes("Girl")) {
+      utterance.pitch = 1.5; utterance.rate = 1.0;
+    } else {
+      utterance.pitch = 1.0; utterance.rate = 0.9;
+    }
+
+    const voices = window.speechSynthesis.getVoices();
+    const isFemale = voiceLabel.startsWith('F');
+    
+    // Find voice matching language and gender
+    const matchedVoice = voices.find(v => 
+      v.lang.startsWith(langCode) && 
+      (isFemale ? /female|woman|girl|samantha|aura/i.test(v.name) : /male|man|boy|daniel|guy/i.test(v.name))
+    );
+
+    utterance.voice = matchedVoice || voices.find(v => v.lang.startsWith(langCode)) || voices[0];
+    window.speechSynthesis.speak(utterance);
   };
 
-  useEffect(() => {
-    if (isPlaying && script.length > 0 && currentLine < script.length) {
-      const line = script[currentLine];
-      const utterance = new SpeechSynthesisUtterance(line.text);
-      
-      // GET SYSTEM VOICES
-      const availableVoices = window.speechSynthesis.getVoices();
-      
-      // LOGIC: If ID starts with 'F', pick a female system voice. If 'M', pick male.
-      const isFemale = line.voiceId.startsWith('F');
-      const targetVoice = availableVoices.find(v => 
-        isFemale ? (v.name.includes('Female') || v.name.includes('Zira') || v.name.includes('Google US English')) 
-                 : (v.name.includes('Male') || v.name.includes('David') || v.name.includes('Google UK English Male'))
-      );
-
-      if (targetVoice) utterance.voice = targetVoice;
-      
-      utterance.onend = () => {
-        if (currentLine < script.length - 1) {
-          setCurrentLine(prev => prev + 1);
-        } else {
-          setIsPlaying(false);
-        }
-      };
-
-      window.speechSynthesis.speak(utterance);
-    }
-    return () => window.speechSynthesis.cancel();
-  }, [isPlaying, currentLine, script]);
+  const handleConvert = async () => {
+    try {
+      const res = await fetch('http://localhost:8000/convert-story', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw_text: rawText, mappings, target_lang: targetLang })
+      });
+      const data = await res.json();
+      if(data.segments?.length > 0) {
+        setSegments(data.segments);
+        setView("player");
+        setCurrentIndex(0);
+        speakText(data.segments[0].text, data.segments[0].voice, targetLang);
+      }
+    } catch (e) { alert("Backend error. Is main.py running?"); }
+  };
 
   return (
-    <div className="app-container">
-      <div className="glass-card">
-        <h3>1. Raw Story</h3>
-        <textarea className="story-textarea" placeholder="Mom: Hello!&#10;Son: Hi!" onChange={(e) => setRawText(e.target.value)} />
-      </div>
-
-      <div className="glass-card">
-        <div className="flex-between">
-          <h3>2. Characters</h3>
-          <button className="add-btn" onClick={() => setCharacters([...characters, {name:"", voiceId:"F-1", search:""}])}>+</button>
+    <div className="app">
+      {view === "input" && (
+        <div className="card">
+          <h1>Story Translator</h1>
+          <label>Target Language:</label>
+          <select value={targetLang} onChange={(e) => setTargetLang(e.target.value)}>
+            {LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.name}</option>)}
+          </select>
+          <textarea 
+            value={rawText} 
+            onChange={(e) => setRawText(e.target.value)} 
+            placeholder="Narrator: Once upon a time...&#10;Mother: Come here son!" 
+          />
+          <button className="btn-main" onClick={() => setView("settings")}>Next: Voices</button>
         </div>
-        <div className="char-grid">
-          {characters.map((char, i) => (
-            <div key={i} className="char-card">
-              <input placeholder="Name" value={char.name} onChange={(e) => {
-                const updated = [...characters];
-                updated[i].name = e.target.value;
-                setCharacters(updated);
-              }} />
-              <select value={char.voiceId} onChange={(e) => {
-                const updated = [...characters];
-                updated[i].voiceId = e.target.value;
-                setCharacters(updated);
-              }}>
-                {VOICES_DB.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-              </select>
-            </div>
-          ))}
-        </div>
-        <button className="main-btn" onClick={handleConvert}>Prepare Voices</button>
-      </div>
+      )}
 
-      {script.length > 0 && (
-        <div className="glass-card">
-          <button className="play-btn" onClick={() => setIsPlaying(!isPlaying)}>
-            {isPlaying ? "Pause" : "▶ Start Story"}
-          </button>
-          <div className="script-viewer">
-            {script.map((line, idx) => (
-              <p key={idx} className={currentLine === idx ? "active" : ""}>
-                <strong>{line.speaker}:</strong> {line.text}
-              </p>
+      {view === "settings" && (
+        <div className="card">
+          <h1>Character Personas</h1>
+          <div className="mapping-list">
+            {mappings.map((m, i) => (
+              <div key={i} className="row">
+                <input value={m.charName} onChange={(e) => {const n=[...mappings]; n[i].charName=e.target.value; setMappings(n)}} placeholder="Name" />
+                <select value={m.voiceId} onChange={(e) => {const n=[...mappings]; n[i].voiceId=e.target.value; setMappings(n)}}>
+                  {VOICE_LIB.map(v => <option key={v.id} value={v.name}>{v.name}</option>)}
+                </select>
+              </div>
             ))}
+            <button className="btn-sec" onClick={() => setMappings([...mappings, {charName: '', voiceId: 'F1: Seductive/Flirty'}])}>+ Character</button>
+          </div>
+          <button className="btn-main" onClick={handleConvert}>Translate & Play</button>
+        </div>
+      )}
+
+      {view === "player" && (
+        <div className="player">
+          <div className="stage">
+            <span className="badge">{segments[currentIndex].character}</span>
+            <p className="text">{segments[currentIndex].text}</p>
+            <p className="sub">{segments[currentIndex].voice}</p>
+          </div>
+          <div className="controls">
+            <button onClick={() => {const p=Math.max(0, currentIndex-1); setCurrentIndex(p); speakText(segments[p].text, segments[p].voice, targetLang)}}>PREV</button>
+            <button className="btn-main" onClick={() => {const n=Math.min(segments.length-1, currentIndex+1); setCurrentIndex(n); speakText(segments[n].text, segments[n].voice, targetLang)}}>NEXT</button>
+            <button onClick={() => setView("input")}>RESET</button>
           </div>
         </div>
       )}
     </div>
   );
 }
-
-export default App;

@@ -4,5 +4,4 @@ pydantic
 openai
 elevenlabs
 python-dotenv
-
 python -m uvicorn main:app --reload

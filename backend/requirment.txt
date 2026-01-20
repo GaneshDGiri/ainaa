@@ -5,3 +5,5 @@ openai
 elevenlabs
 python-dotenv
 python -m uvicorn main:app --reload
+pip install fastapi uvicorn googletrans==4.0.0-rc1
+pip install edge-tts= for voice

@@ -1,128 +1,201 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import './App.css';
 
 const LANGUAGES = [
-  { code: 'en', name: 'English' }, { code: 'mr', name: 'Marathi' },
-  { code: 'hi', name: 'Hindi' }, { code: 'ta', name: 'Tamil' },
-  { code: 'te', name: 'Telugu' }, { code: 'kn', name: 'Kannada' },
-  { code: 'ml', name: 'Malayalam' }, { code: 'fr', name: 'French' },
-  { code: 'es', name: 'Spanish' }, { code: 'ja', name: 'Japanese' },
-  { code: 'zh', name: 'Chinese' }, { code: 'pt', name: 'Portuguese' }
+  { code: 'hi', name: 'Hindi' }, { code: 'mr', name: 'Marathi' },
+  { code: 'ta', name: 'Tamil' }, { code: 'te', name: 'Telugu' },
+  { code: 'ml', name: 'Malayalam' }, { code: 'kn', name: 'Kannada' },
+  { code: 'bho', name: 'Bhojpuri' }, { code: 'mai', name: 'Bihari' },
+  { code: 'ja', name: 'Japanese' }, { code: 'zh-CN', name: 'Chinese' },
+  { code: 'fr', name: 'French' }, { code: 'es-MX', name: 'Spanish (MX)' },
+  { code: 'en', name: 'English' }, { code: 'it', name: 'Italian' }
 ];
 
-const F_ARCH = ["Seductive/Flirty", "Mature Woman", "Grandma", "Mother", "Sex Slave", "Young Girl", "Strict Boss", "Sweet Nurse"];
-const M_ARCH = ["Deep Narrator", "Young Boy", "Mature Father", "Strict Boss", "Villain", "Grandpa"];
+// Generate 100 Voice Options for UI
+const generateVoices = () => {
+  const voices = [];
+  
+  // Specific Names
+  voices.push({ id: 'F1', name: '1: Female: Young Girl' });
+  voices.push({ id: 'F2', name: '2: Female: Seductive / Slutty' });
+  voices.push({ id: 'F3', name: '3: Female: Submissive' });
+  voices.push({ id: 'F4', name: '4: Female: Mature Mother' });
+  voices.push({ id: 'F5', name: '5: Female: Strict Boss' });
 
-const VOICE_LIB = [
-  ...Array.from({ length: 40 }, (_, i) => ({ id: `F${i+1}`, name: `F${i+1}: ${F_ARCH[i % F_ARCH.length]}` })),
-  ...Array.from({ length: 15 }, (_, i) => ({ id: `M${i+1}`, name: `M${i+1}: ${M_ARCH[i % M_ARCH.length]}` }))
-];
+  for (let i = 6; i <= 80; i++) voices.push({ id: `F${i}`, name: `${i}: Female: Variation` });
+  
+  voices.push({ id: 'M1', name: '81: Male: Young Boy' });
+  for (let i = 2; i <= 20; i++) voices.push({ id: `M${i}`, name: `${80+i}: Male: Variation` });
+
+  return voices;
+};
+
+const VOICES_LIB = generateVoices();
 
 export default function App() {
   const [view, setView] = useState("input");
   const [rawText, setRawText] = useState("");
-  const [targetLang, setTargetLang] = useState("en");
+  const [targetLang, setTargetLang] = useState("hi");
+  const [characters, setCharacters] = useState([{ name: "Narrator", voiceId: "M2", search: "" }]);
+  const [script, setScript] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [segments, setSegments] = useState([]);
-  const [mappings, setMappings] = useState([{ charName: 'narrator', voiceId: 'M1: Deep Narrator' }]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  
+  // Audio Player Ref
+  const audioRef = useRef(new Audio());
+  const isPlayingRef = useRef(false);
 
-  // Realistic Voice Engine: Modifies pitch and rate based on Persona
-  const speakText = (text, voiceLabel, langCode) => {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = langCode;
-
-    // Apply Pitch and Rate modifiers to differentiate voices
-    if (voiceLabel.includes("Seductive") || voiceLabel.includes("Flirty")) {
-      utterance.pitch = 1.3; utterance.rate = 0.85;
-    } else if (voiceLabel.includes("Grandma") || voiceLabel.includes("Grandpa")) {
-      utterance.pitch = 0.7; utterance.rate = 0.75;
-    } else if (voiceLabel.includes("Deep") || voiceLabel.includes("Villain")) {
-      utterance.pitch = 0.5; utterance.rate = 0.8;
-    } else if (voiceLabel.includes("Young") || voiceLabel.includes("Girl")) {
-      utterance.pitch = 1.5; utterance.rate = 1.0;
-    } else {
-      utterance.pitch = 1.0; utterance.rate = 0.9;
-    }
-
-    const voices = window.speechSynthesis.getVoices();
-    const isFemale = voiceLabel.startsWith('F');
-    
-    // Find voice matching language and gender
-    const matchedVoice = voices.find(v => 
-      v.lang.startsWith(langCode) && 
-      (isFemale ? /female|woman|girl|samantha|aura/i.test(v.name) : /male|man|boy|daniel|guy/i.test(v.name))
-    );
-
-    utterance.voice = matchedVoice || voices.find(v => v.lang.startsWith(langCode)) || voices[0];
-    window.speechSynthesis.speak(utterance);
+  const updateChar = (i, field, val) => {
+    const updated = [...characters];
+    updated[i][field] = val;
+    setCharacters(updated);
   };
 
   const handleConvert = async () => {
+    if (!rawText) return alert("Enter text!");
     try {
-      const res = await fetch('http://localhost:8000/convert-story', {
+      const res = await fetch('http://127.0.0.1:8000/convert-story', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ raw_text: rawText, mappings, target_lang: targetLang })
+        body: JSON.stringify({ raw_text: rawText, characters, target_lang: targetLang })
       });
       const data = await res.json();
-      if(data.segments?.length > 0) {
-        setSegments(data.segments);
-        setView("player");
-        setCurrentIndex(0);
-        speakText(data.segments[0].text, data.segments[0].voice, targetLang);
-      }
-    } catch (e) { alert("Backend error. Is main.py running?"); }
+      setScript(data.script);
+      setView("player");
+    } catch (e) { alert("Backend Error"); }
+  };
+
+  // --- NEW AUDIO ENGINE (FETCH FROM PYTHON) ---
+  const speakLine = async (index) => {
+    if (index < 0 || index >= script.length) {
+      setIsPlaying(false);
+      isPlayingRef.current = false;
+      return;
+    }
+
+    // Stop current audio
+    audioRef.current.pause();
+    
+    setCurrentIndex(index);
+    setIsPlaying(true);
+    isPlayingRef.current = true;
+
+    const line = script[index];
+
+    try {
+      // 1. Request Audio from Python Backend
+      const response = await fetch('http://127.0.0.1:8000/generate-audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          text: line.text, 
+          voiceId: line.voiceId, 
+          lang_code: line.lang_code 
+        })
+      });
+
+      if (!response.ok) throw new Error("Audio generation failed");
+
+      // 2. Play Audio Blob
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      audioRef.current.src = url;
+      audioRef.current.play();
+
+      // 3. Handle End of Audio (Next Line)
+      audioRef.current.onended = () => {
+        if (isPlayingRef.current) {
+          speakLine(index + 1);
+        }
+      };
+      
+      audioRef.current.onerror = () => {
+          console.error("Playback error");
+          if(isPlayingRef.current) speakLine(index + 1);
+      };
+
+    } catch (err) {
+      console.error(err);
+      if(isPlayingRef.current) speakLine(index + 1);
+    }
+  };
+
+  const togglePlay = () => {
+    if (isPlaying) {
+      audioRef.current.pause();
+      setIsPlaying(false);
+      isPlayingRef.current = false;
+    } else {
+      speakLine(currentIndex);
+    }
   };
 
   return (
-    <div className="app">
+    <div className="container">
       {view === "input" && (
-        <div className="card">
-          <h1>Story Translator</h1>
-          <label>Target Language:</label>
-          <select value={targetLang} onChange={(e) => setTargetLang(e.target.value)}>
-            {LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.name}</option>)}
-          </select>
-          <textarea 
-            value={rawText} 
-            onChange={(e) => setRawText(e.target.value)} 
-            placeholder="Narrator: Once upon a time...&#10;Mother: Come here son!" 
-          />
-          <button className="btn-main" onClick={() => setView("settings")}>Next: Voices</button>
+        <div className="card fade-in">
+          <h1>Story Translator (High Quality)</h1>
+          <div className="form-group">
+            <label>Target Language</label>
+            <select className="styled-input" value={targetLang} onChange={(e) => setTargetLang(e.target.value)}>
+              {LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.name}</option>)}
+            </select>
+            <textarea className="styled-textarea" placeholder="Enter story..." onChange={(e) => setRawText(e.target.value)} />
+          </div>
+          <button className="btn-primary" onClick={() => setView("settings")}>Next ➔</button>
         </div>
       )}
 
       {view === "settings" && (
-        <div className="card">
-          <h1>Character Personas</h1>
-          <div className="mapping-list">
-            {mappings.map((m, i) => (
-              <div key={i} className="row">
-                <input value={m.charName} onChange={(e) => {const n=[...mappings]; n[i].charName=e.target.value; setMappings(n)}} placeholder="Name" />
-                <select value={m.voiceId} onChange={(e) => {const n=[...mappings]; n[i].voiceId=e.target.value; setMappings(n)}}>
-                  {VOICE_LIB.map(v => <option key={v.id} value={v.name}>{v.name}</option>)}
+        <div className="card fade-in">
+          <div className="flex-between"><h2>Assign Voices</h2><button className="btn-circle" onClick={() => setCharacters([...characters, {name:"", voiceId:"F1", search:""}])}>+</button></div>
+          <div className="char-grid">
+            {characters.map((c, i) => (
+              <div key={i} className="char-card">
+                <input className="styled-input" placeholder="Name" value={c.name} onChange={(e) => updateChar(i, 'name', e.target.value)} />
+                <input className="styled-input search-box" placeholder="Search..." value={c.search || ""} onChange={(e) => updateChar(i, 'search', e.target.value)} />
+                <select className="styled-input" value={c.voiceId} onChange={(e) => updateChar(i, 'voiceId', e.target.value)}>
+                   {VOICES_LIB
+                     .filter(v => v.name.toLowerCase().includes((c.search||"").toLowerCase()))
+                     .map(v => <option key={v.id} value={v.id}>{v.name}</option>)
+                   }
                 </select>
               </div>
             ))}
-            <button className="btn-sec" onClick={() => setMappings([...mappings, {charName: '', voiceId: 'F1: Seductive/Flirty'}])}>+ Character</button>
           </div>
-          <button className="btn-main" onClick={handleConvert}>Translate & Play</button>
+          <button className="btn-primary" onClick={handleConvert}>Generate ➔</button>
         </div>
       )}
 
       {view === "player" && (
-        <div className="player">
-          <div className="stage">
-            <span className="badge">{segments[currentIndex].character}</span>
-            <p className="text">{segments[currentIndex].text}</p>
-            <p className="sub">{segments[currentIndex].voice}</p>
+        <div className="card fade-in">
+          <div className="player-header">
+             <button className={`btn-play ${isPlaying ? 'stop' : 'start'}`} onClick={togglePlay}>
+               {isPlaying ? "⏸ PAUSE" : "▶ PLAY AUDIO"}
+             </button>
           </div>
-          <div className="controls">
-            <button onClick={() => {const p=Math.max(0, currentIndex-1); setCurrentIndex(p); speakText(segments[p].text, segments[p].voice, targetLang)}}>PREV</button>
-            <button className="btn-main" onClick={() => {const n=Math.min(segments.length-1, currentIndex+1); setCurrentIndex(n); speakText(segments[n].text, segments[n].voice, targetLang)}}>NEXT</button>
-            <button onClick={() => setView("input")}>RESET</button>
+          
+          <div className="script-container">
+            {script.map((line, idx) => (
+              <div key={idx} className={`script-line ${currentIndex === idx ? "active" : ""}`} onClick={() => speakLine(idx)}>
+                <div className="avatar" style={{background: line.voiceId.startsWith('F') ? '#ec4899' : '#3b82f6'}}>
+                  {line.speaker.charAt(0)}
+                </div>
+                <div className="text-content">
+                  <span className="speaker-label">{line.speaker}</span>
+                  <p>{line.text}</p>
+                </div>
+              </div>
+            ))}
           </div>
+
+          <div className="controls-bar">
+            <button className="ctrl-btn" onClick={() => speakLine(currentIndex - 1)}>⏮ Prev</button>
+            <button className="ctrl-btn replay" onClick={() => speakLine(currentIndex)}>⟳ Replay</button>
+            <button className="ctrl-btn" onClick={() => speakLine(currentIndex + 1)}>Next ⏭</button>
+          </div>
+
+          <button className="btn-secondary full-width" onClick={() => { audioRef.current.pause(); setView("input"); }}>New Story</button>
         </div>
       )}
     </div>
